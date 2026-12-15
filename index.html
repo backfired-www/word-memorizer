@@ -148,6 +148,29 @@
     .letter-cell { flex: 0 1 38px; } 
     .letter-cell input { height: 52px; font-size: 20px; }
   }
+
+  /* 重置确认弹窗 */
+  .confirm-mask{
+    position:fixed;inset:0;background:rgba(15,18,30,.45);backdrop-filter:blur(3px);
+    display:none;align-items:center;justify-content:center;z-index:9999;padding:20px;
+  }
+  .confirm-mask.show{display:flex;}
+  .confirm-box{
+    background:var(--card);border-radius:20px;padding:28px 30px;width:min(400px,92vw);
+    box-shadow:var(--shadow-lg);animation:confirmPop .22s ease;text-align:center;
+  }
+  .dark .confirm-box{background:#1b1e2a;color:#e9ebf3;}
+  @keyframes confirmPop{from{transform:scale(.9);opacity:0}to{transform:scale(1);opacity:1}}
+  .confirm-icon{font-size:34px;margin-bottom:8px;}
+  .confirm-box h3{font-size:19px;margin-bottom:10px;}
+  .confirm-box p{font-size:14px;color:var(--muted);line-height:1.65;margin-bottom:22px;}
+  .dark .confirm-box p{color:#aaa;}
+  .confirm-actions{display:flex;gap:12px;justify-content:center;}
+  .confirm-actions button{flex:1;}
+  /* 英文模式提示 */
+  .en-hint{margin-top:16px;font-size:13px;color:#8a909c;text-align:center;}
+  .dark .en-hint{color:#7d8595;}
+  .en-hint.hidden{display:none;}
 </style>
 </head>
 <body>
@@ -182,6 +205,7 @@
       <div class="word-en" id="en">--</div>
       <div class="word-meta" id="meta"></div>
       <div class="word-cn" id="cn">--</div>
+      <div class="en-hint" id="enHint">按 <kbd>空格</kbd> 显示/隐藏中文 · 按 <kbd>←</kbd> <kbd>→</kbd> 切换单词</div>
       <div class="spelling-area" id="spellingArea">
         <div class="spelling-meta">
           <span>共 <b id="spellingTotal">0</b> 个字母</span>
@@ -202,7 +226,7 @@
       <button class="btn-gray btn-spell" onclick="clearSpelling()">🧹 清空拼写</button>
       <button class="btn-green" onclick="knowIt()">✅ 记住了</button>
       <button class="btn-pink" onclick="toggleFavorite()">⭐ 收藏</button>
-      <button class="btn-red" onclick="resetAll()">重置全部</button>
+      <button class="btn-red" onclick="askResetAll()">重置全部</button>
     </div>
 
     <div class="fav-book">
@@ -210,6 +234,18 @@
       <div id="favList" class="fav-list"></div>
     </div>
   </main>
+</div>
+
+<div class="confirm-mask" id="confirmMask">
+  <div class="confirm-box">
+    <div class="confirm-icon">⚠️</div>
+    <h3>确定要重置全部吗？</h3>
+    <p>将清空所有单元的「已记住」进度、收藏夹和拼写记录，且无法撤销。</p>
+    <div class="confirm-actions">
+      <button class="btn-gray" onclick="closeResetAll()">取消</button>
+      <button class="btn-red" onclick="doResetAll()">确认重置</button>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -5105,6 +5141,7 @@ function render() {
   const spellingArea = document.getElementById("spellingArea");
   spellingArea.classList.toggle("hidden-spelling", maskMode !== 1);
   document.querySelector(".btn-spell").classList.toggle("hidden", maskMode !== 1);
+  document.getElementById("enHint").classList.toggle("hidden", maskMode !== 0);
 
   renderFavoriteList();
   renderSpelling();
@@ -5235,7 +5272,15 @@ function knowIt() {
   nextWord();
 }
 
-function resetAll() {
+/* 重置全部：防误触，先弹确认框 */
+function askResetAll() {
+  document.getElementById("confirmMask").classList.add("show");
+}
+function closeResetAll() {
+  document.getElementById("confirmMask").classList.remove("show");
+}
+function doResetAll() {
+  closeResetAll();
   knownByUnit = {};
   known = new Set();
   knownByUnit[currentUnitKey] = known;
@@ -5406,20 +5451,43 @@ document.addEventListener("keydown", function (e) {
   nextWord();
 });
 
-/* 空格键：拼写模式下显示/隐藏英文答案 */
+/* 空格键：英文模式显示/隐藏中文；拼写模式显示/隐藏英文答案 */
 document.addEventListener("keydown", function (e) {
   if (e.key !== " " && e.code !== "Space") return;
   if (e.isComposing) return;
-  if (!isSpellingMode()) return;
+
+  // 重置确认弹窗打开时不拦截空格
+  if (document.getElementById("confirmMask").classList.contains("show")) return;
 
   const active = document.activeElement;
   if (active) {
     if (active.tagName === "BUTTON" || active.tagName === "TEXTAREA" || active.tagName === "SELECT") return;
-    if (active.tagName === "INPUT" && active.type !== "text") return;
+    if (active.tagName === "INPUT" && active.type !== "text" && active.id !== "wordSlider") return;
   }
 
   e.preventDefault();
-  toggleEnInSpellBySpace();
+  if (isSpellingMode()) toggleEnInSpellBySpace();
+  else toggleMeaningBySpace();
+});
+
+/* 英文模式：空格切换中文释义显示/隐藏，不触发整体重绘 */
+function toggleMeaningBySpace() {
+  showMeaningAlways = !showMeaningAlways;
+  try {
+    localStorage.setItem("word_app_show_meaning", showMeaningAlways ? "1" : "0");
+  } catch (err) {
+    console.error("保存释义设置失败", err);
+  }
+  document.getElementById("cn").classList.toggle("hidden-cn", !showMeaningAlways);
+  updateMeaningButton();
+}
+
+/* 确认弹窗：点遮罩或 Esc 关闭 */
+document.getElementById("confirmMask").addEventListener("click", function (e) {
+  if (e.target === this) closeResetAll();
+});
+document.addEventListener("keydown", function (e) {
+  if (e.key === "Escape") closeResetAll();
 });
 
 /* 左右方向键：切换到上一个 / 下一个单词 */
